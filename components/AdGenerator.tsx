@@ -19,6 +19,22 @@ interface Reformatted {
   imageDownloadUrl: string;
 }
 
+interface AdviceTip {
+  category: "messaging" | "platform_fit" | "general";
+  text: string;
+}
+
+function adviceCategoryLabel(category: AdviceTip["category"]): string {
+  switch (category) {
+    case "messaging":
+      return "Messaging";
+    case "platform_fit":
+      return "Platform fit";
+    default:
+      return "Tip";
+  }
+}
+
 export default function AdGenerator() {
   // §6: minimal email sign-in + usage tracking. Anonymous visitors get
   // exactly one free generation (lib/usage/anonymousLimit.ts); after that
@@ -44,6 +60,10 @@ export default function AdGenerator() {
   const [reformattedByPlatform, setReformattedByPlatform] = useState<
     Partial<Record<Platform, Reformatted>>
   >({});
+
+  const [advice, setAdvice] = useState<AdviceTip[] | null>(null);
+  const [adviceLoading, setAdviceLoading] = useState(false);
+  const [adviceError, setAdviceError] = useState<string | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -107,6 +127,8 @@ export default function AdGenerator() {
     setPlatform(null);
     setReformattedByPlatform({});
     setReformatError(null);
+    setAdvice(null);
+    setAdviceError(null);
 
     try {
       const res = await fetch("/api/generate", {
@@ -154,6 +176,29 @@ export default function AdGenerator() {
       setReformatError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
       setReformatting(false);
+    }
+  }
+
+  async function handleGetAdvice() {
+    if (!concept || adviceLoading) return;
+    setAdviceLoading(true);
+    setAdviceError(null);
+    try {
+      const res = await fetch("/api/advice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          conceptId: concept.conceptId,
+          platform: platform ?? undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Failed to get advertising tips");
+      setAdvice(data.tips);
+    } catch (err) {
+      setAdviceError(err instanceof Error ? err.message : "Something went wrong");
+    } finally {
+      setAdviceLoading(false);
     }
   }
 
@@ -288,6 +333,39 @@ export default function AdGenerator() {
               <p style={{ margin: 0, color: "var(--text-dim)" }}>{concept.cta}</p>
             </div>
           </div>
+        </div>
+      )}
+
+      {concept && (
+        <div className="panel">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <label style={{ marginBottom: 0 }}>Advertising tips (optional)</label>
+            <button
+              type="button"
+              className="secondary"
+              onClick={handleGetAdvice}
+              disabled={adviceLoading}
+            >
+              {adviceLoading && <span className="spinner" />}
+              {adviceLoading ? "Thinking…" : advice ? "Refresh tips" : "Get advertising tips"}
+            </button>
+          </div>
+          {!advice && !adviceLoading && (
+            <p className="hint" style={{ marginTop: 10, marginBottom: 0 }}>
+              Get quick feedback on this ad&apos;s messaging and platform fit
+              {platform ? ` for ${PLATFORM_SPECS[platform].label}` : ""}.
+            </p>
+          )}
+          {adviceError && <p className="error">{adviceError}</p>}
+          {advice && (
+            <ul className="tips-list">
+              {advice.map((tip, i) => (
+                <li key={i}>
+                  <strong>{adviceCategoryLabel(tip.category)}:</strong> {tip.text}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

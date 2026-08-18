@@ -254,6 +254,25 @@ button:disabled {
   margin-bottom: 18px;
 }
 
+.tips-list {
+  list-style: none;
+  padding: 0;
+  margin: 14px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tips-list li {
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+.tips-list li strong {
+  color: var(--text);
+}
+
 .toast {
   position: fixed;
   bottom: 24px;
