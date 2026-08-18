@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: `Unknown platform: ${platform}` }, { status: 400 });
   }
 
-  const stored = getConcept(conceptId);
+  const stored = await getConcept(conceptId);
   if (!stored) {
     return NextResponse.json(
       { error: "Concept not found or expired. Generate a new ad." },

@@ -8,7 +8,7 @@ export async function GET(
   { params }: { params: Promise<{ conceptId: string }> }
 ) {
   const { conceptId } = await params;
-  const stored = getConcept(conceptId);
+  const stored = await getConcept(conceptId);
   if (!stored) {
     return NextResponse.json({ error: "Image not found or expired" }, { status: 404 });
   }

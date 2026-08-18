@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
     // No account — allow exactly one anonymous generation (§7: "a user
     // with no account can generate at least one ad"), then require sign-in.
     const ip = getRequestIp(req.headers);
-    if (hasUsedAnonymousGeneration(ip)) {
+    if (await hasUsedAnonymousGeneration(ip)) {
       return NextResponse.json(
         {
           error: "You've used your free trial generation. Sign in with your email to keep going (5 free/month).",
@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
       body.useWebsiteStyle && siteInfo ? { colors: siteInfo.colors, imageUrl: siteInfo.imageUrl } : null;
     const baseImage = await generateBaseImage(concept.imagePrompt, visualStyle);
 
-    const conceptId = saveConcept(concept, baseImage);
+    const conceptId = await saveConcept(concept, baseImage);
 
     // Record usage only after a successful generation — a failed call
     // (bad API key, model error, etc.) must not burn someone's quota.
@@ -81,7 +81,7 @@ export async function POST(req: NextRequest) {
         usageAfter = await getUsageStatus(email);
       }
     } else {
-      recordAnonymousGeneration(getRequestIp(req.headers));
+      await recordAnonymousGeneration(getRequestIp(req.headers));
     }
 
     return NextResponse.json({

@@ -1,21 +1,19 @@
-import { promises as fs } from "fs";
-import path from "path";
+import { kvGet, kvSet } from "../storage/kv";
 import type { UsageStatus } from "./types";
 
 /**
  * Real usage tracking for §6 — free tier: 5 generations/month, no card
  * required. Paid tier: 100/month via Stripe (see lib/usage/billing.ts).
  *
- * Deliberately NOT a real database — per CLAUDE.md, "no database required
- * for Phase −1 MVP." This is a flat JSON file on disk, enough to
- * demonstrate/validate the gating flow locally and on a single-instance
- * deployment. If this needs to survive a multi-instance deployment or real
- * concurrency, swap this for a hosted KV/Postgres row per user — the
- * function signatures below shouldn't need to change.
+ * Backed by lib/storage/kv.ts rather than a real database, per CLAUDE.md
+ * ("no database required for Phase −1 MVP") — but unlike a plain JSON
+ * file on disk, this also works once deployed to Vercel: a serverless
+ * function's filesystem is ephemeral/read-only outside /tmp, so writing a
+ * JSON file wouldn't actually persist between requests there. If this
+ * needs to survive real concurrency or richer queries later, swap it for
+ * a hosted Postgres row per user — the function signatures below
+ * shouldn't need to change.
  */
-
-const DATA_DIR = path.join(process.cwd(), "data");
-const USAGE_FILE = path.join(DATA_DIR, "usage.json");
 
 export const FREE_TIER_LIMIT = 5;
 export const PAID_TIER_LIMIT = 100;
@@ -26,32 +24,18 @@ interface UsageRecord {
   isPaid: boolean;
 }
 
-type UsageData = Record<string, UsageRecord>;
+const keyFor = (email: string) => `usage:${normalizeEmail(email)}`;
 
 function currentMonthKey(): string {
   const now = new Date();
   return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
-async function readData(): Promise<UsageData> {
-  try {
-    const raw = await fs.readFile(USAGE_FILE, "utf-8");
-    return JSON.parse(raw) as UsageData;
-  } catch {
-    return {};
-  }
-}
-
-async function writeData(data: UsageData): Promise<void> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  await fs.writeFile(USAGE_FILE, JSON.stringify(data, null, 2), "utf-8");
-}
-
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-function toStatus(record: UsageRecord | undefined): UsageStatus {
+function toStatus(record: UsageRecord | null): UsageStatus {
   const isPaid = record?.isPaid ?? false;
   const limit = isPaid ? PAID_TIER_LIMIT : FREE_TIER_LIMIT;
   const count = record && record.monthKey === currentMonthKey() ? record.count : 0;
@@ -59,8 +43,8 @@ function toStatus(record: UsageRecord | undefined): UsageStatus {
 }
 
 export async function getUsageStatus(email: string): Promise<UsageStatus> {
-  const data = await readData();
-  return toStatus(data[normalizeEmail(email)]);
+  const record = await kvGet<UsageRecord>(keyFor(email));
+  return toStatus(record);
 }
 
 /**
@@ -70,16 +54,15 @@ export async function getUsageStatus(email: string): Promise<UsageStatus> {
  * but this guards the race either way.
  */
 export async function recordGeneration(email: string): Promise<UsageStatus> {
-  const key = normalizeEmail(email);
-  const data = await readData();
+  const key = keyFor(email);
+  const existing = await kvGet<UsageRecord>(key);
   const monthKey = currentMonthKey();
-  const existing = data[key];
   const isPaid = existing?.isPaid ?? false;
   const limit = isPaid ? PAID_TIER_LIMIT : FREE_TIER_LIMIT;
   const currentCount = existing && existing.monthKey === monthKey ? existing.count : 0;
 
   if (currentCount >= limit) {
-    const status = toStatus(existing);
+    const status = toStatus(existing ?? null);
     const err = new Error("Usage limit reached for this billing period.") as Error & {
       status: UsageStatus;
     };
@@ -87,17 +70,15 @@ export async function recordGeneration(email: string): Promise<UsageStatus> {
     throw err;
   }
 
-  data[key] = { monthKey, count: currentCount + 1, isPaid };
-  await writeData(data);
-  return toStatus(data[key]);
+  const updated: UsageRecord = { monthKey, count: currentCount + 1, isPaid };
+  await kvSet(key, updated);
+  return toStatus(updated);
 }
 
 export async function setPaidStatus(email: string, isPaid: boolean): Promise<void> {
-  const key = normalizeEmail(email);
-  const data = await readData();
+  const key = keyFor(email);
+  const existing = await kvGet<UsageRecord>(key);
   const monthKey = currentMonthKey();
-  const existing = data[key];
   const count = existing && existing.monthKey === monthKey ? existing.count : 0;
-  data[key] = { monthKey, count, isPaid };
-  await writeData(data);
+  await kvSet(key, { monthKey, count, isPaid });
 }
